@@ -29,9 +29,21 @@ def is_valid_ticker_input(value: str) -> bool:
     Allows the characters Yahoo symbols use, including ``=`` for futures/forex
     like ``GC=F`` and ``EURUSD=X`` (#980), and ``^`` for indices. Empty input is
     allowed (it defaults to SPY downstream).
+
+    Exchange pair notation (``ETH/USDT``, ``EUR/USD``) is accepted only when
+    normalization resolves the slash away — the charset check runs on the
+    canonical symbol, which is also what ``get_ticker`` hands to the pipeline.
+    An unresolvable slash (``a/b``, ``../etc``) keeps its separator and is
+    rejected here, so no path-bearing value ever reaches the filesystem layer.
     """
     v = value.strip()
-    return not v or (all(ch.isalnum() or ch in "._-^=" for ch in v) and len(v) <= 32)
+    if not v:
+        return True
+    if len(v) > 32:
+        return False
+    if "/" in v:
+        v = normalize_ticker_symbol(v)
+    return all(ch.isalnum() or ch in "._-^=" for ch in v) and len(v) <= 32
 
 
 def get_ticker() -> str:

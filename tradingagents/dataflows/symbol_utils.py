@@ -8,7 +8,8 @@ differ from the broker / TradingView / MT5 style symbols users often type:
     XAUUSD, XAUUSD+   GC=F              gold has no forex pair on Yahoo;
                                         it is quoted as a COMEX future
     EURUSD            EURUSD=X          spot forex pairs take a ``=X`` suffix
-    BTCUSD            BTC-USD           crypto pairs use a ``-`` separator
+    BTCUSD, ETH/USDT  BTC-USD, ETH-USD  crypto pairs use a ``-`` separator and
+                                        Yahoo lists only the USD leg
     SPX500, US500     ^GSPC             index CFDs map to Yahoo index symbols
 
 Passing the raw broker symbol to Yahoo returns an empty result, which the
@@ -80,14 +81,23 @@ _YAHOO_SAFE = re.compile(r"^[A-Za-z0-9._\-\^=]+$")
 _CRYPTO_QUOTES = ("USDT", "USDC", "USD")
 
 
+# Exchange / TradingView pair notation (``ETH/USDT``, ``EUR/USD``). Yahoo symbols
+# never contain ``/``, so a slash between two plain alphanumeric halves is
+# unambiguously this convention and collapses to the compact form the rules below
+# already resolve. Both halves are ``[A-Z0-9]{2,}`` so nothing resembling a path
+# fragment (``../etc``, ``a/b``) — or a single-letter share class (``BRK/B``,
+# which is not ``BRKB`` on Yahoo) — is ever rewritten.
+_PAIR_SLASH = re.compile(r"^([A-Z0-9]{2,10})/([A-Z0-9]{2,10})$")
+
+
 def crypto_base(raw: str) -> str | None:
     """Return the crypto base (e.g. ``BTC``) for a known USD/USDT/USDC-quoted
     crypto symbol in any form the pipeline may hold — ``BTC-USD``, ``BTCUSD``,
-    ``BTC-USDT`` — or None for non-crypto symbols. Purely syntactic.
+    ``BTC-USDT``, ``BTC/USDT`` — or None for non-crypto symbols. Purely syntactic.
     """
     if not isinstance(raw, str):
         return None
-    compact = raw.strip().upper().rstrip("+").replace("-", "")
+    compact = raw.strip().upper().rstrip("+").replace("-", "").replace("/", "")
     for quote in _CRYPTO_QUOTES:
         if compact.endswith(quote):
             base = compact[: -len(quote)]
@@ -101,20 +111,43 @@ def _normalize_crypto(s: str) -> str | None:
     return f"{base}-USD" if base else None
 
 
+def _is_forex_pair(s: str) -> bool:
+    """True when ``s`` is six letters spelling two ISO-4217 currency codes."""
+    return len(s) == 6 and s[:3] in _FOREX_CURRENCIES and s[3:] in _FOREX_CURRENCIES
+
+
+def _collapse_pair_separator(s: str) -> str:
+    """Return ``ETH/USDT`` as ``ETHUSDT``, leaving anything else untouched.
+
+    The collapse only applies when the compact form is a recognized instrument
+    (alias, crypto, or forex pair). An unrecognized ``AB/CD`` keeps its slash
+    rather than being silently rewritten into the unrelated equity ``ABCD``, so
+    it is still rejected by the CLI validator and ``safe_ticker_component``.
+    """
+    match = _PAIR_SLASH.fullmatch(s)
+    if not match:
+        return s
+    compact = f"{match.group(1)}{match.group(2)}"
+    if compact in _ALIASES or crypto_base(compact) or _is_forex_pair(compact):
+        return compact
+    return s
+
+
 def normalize_symbol(raw: str) -> str:
     """Map a user/broker symbol to its canonical Yahoo Finance symbol.
 
     Resolution order (first match wins):
       1. Explicit alias table (metals, energy, index CFDs).
-      2. Crypto rule: a known crypto base quoted in USD/USDT/USDC (dashed or
-         not) -> ``BASE-USD``.
+      2. Crypto rule: a known crypto base quoted in USD/USDT/USDC (dashed,
+         slashed, or not) -> ``BASE-USD``.
       3. Forex rule: six letters that are two ISO currency codes -> ``PAIR=X``.
       4. Otherwise the upper-cased symbol is returned unchanged (plain
          equities, ETFs, Yahoo-native symbols like ``GC=F`` or ``^GSPC``).
 
-    A trailing ``+`` (broker CFD marker, e.g. ``XAUUSD+``) is stripped before
-    matching. The function is purely syntactic — it performs no network
-    calls — so it is safe to apply on every request.
+    A trailing ``+`` (broker CFD marker, e.g. ``XAUUSD+``) is stripped and
+    exchange pair notation (``ETH/USDT``) is collapsed before matching. The
+    function is purely syntactic — it performs no network calls — so it is safe
+    to apply on every request.
     """
     if not isinstance(raw, str) or not raw.strip():
         return raw
@@ -122,13 +155,15 @@ def normalize_symbol(raw: str) -> str:
     s = raw.strip().upper()
     # Broker CFD/qualifier suffixes Yahoo never uses.
     s = s.rstrip("+")
+    # Exchange pair notation (ETH/USDT) -> the compact form the rules below match.
+    s = _collapse_pair_separator(s)
 
     crypto = _normalize_crypto(s)
     if s in _ALIASES:
         canonical = _ALIASES[s]
     elif crypto is not None:
         canonical = crypto
-    elif len(s) == 6 and s[:3] in _FOREX_CURRENCIES and s[3:] in _FOREX_CURRENCIES:
+    elif _is_forex_pair(s):
         canonical = f"{s}=X"
     else:
         canonical = s

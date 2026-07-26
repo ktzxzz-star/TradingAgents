@@ -179,6 +179,13 @@ TradingAgents works with any market Yahoo Finance covers, using the exchange-suf
 - China A-shares: Shanghai `.SS`, Shenzhen `.SZ` (e.g. `600519.SS` for Kweichow Moutai)
 - Crypto: `BTC-USD`, `ETH-USD`
 
+Broker and exchange symbol forms are resolved to the Yahoo symbol for you, so
+`ETHUSDT`, `ETH-USDT`, and `ETH/USDT` all analyze `ETH-USD` (Yahoo lists only
+the USD leg, not the stablecoin pairs). The same applies to forex (`EUR/USD` →
+`EURUSD=X`), metals (`XAUUSD` → `GC=F`), and index CFDs (`SPX500` → `^GSPC`).
+Crypto tickers run without the Fundamentals Analyst, which has no counterpart
+for an asset with no financial statements.
+
 <p align="center">
   <img src="assets/cli/cli_init.png" width="100%" style="display: inline-block; margin: 0 2%;">
 </p>

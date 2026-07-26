@@ -44,6 +44,27 @@ class TestNormalizeSymbol(unittest.TestCase):
         self.assertEqual(normalize_symbol("BTCUSD"), "BTC-USD")
         self.assertEqual(normalize_symbol("ETHUSD"), "ETH-USD")
 
+    def test_slash_pair_notation_resolves(self):
+        # Exchange / TradingView convention: ETH/USDT is how the pair is
+        # written everywhere except Yahoo.
+        self.assertEqual(normalize_symbol("ETH/USDT"), "ETH-USD")
+        self.assertEqual(normalize_symbol("eth/usdt"), "ETH-USD")
+        self.assertEqual(normalize_symbol("ETH/USD"), "ETH-USD")
+        self.assertEqual(normalize_symbol("BTC/USDC"), "BTC-USD")
+        self.assertEqual(normalize_symbol("EUR/USD"), "EURUSD=X")
+        self.assertEqual(normalize_symbol("XAU/USD"), "GC=F")
+
+    def test_unrecognized_slash_forms_keep_their_separator(self):
+        # Only recognized instruments collapse. Anything else keeps the slash
+        # so it stays rejectable by the CLI validator and safe_ticker_component
+        # instead of being rewritten into an unrelated symbol.
+        for sym in ("AB/CD", "a/b", "../etc", "ETH/", "//"):
+            self.assertIn("/", normalize_symbol(sym))
+
+    def test_single_letter_share_class_not_collapsed(self):
+        # BRK/B is Berkshire class B, which is BRK-B on Yahoo — never BRKB.
+        self.assertEqual(normalize_symbol("BRK/B"), "BRK/B")
+
     def test_six_letter_non_currency_left_alone(self):
         # GOOGLE-style 6-letter tickers that aren't two currency codes
         # must not be mangled into a fake forex pair.
@@ -81,15 +102,22 @@ class TestIsYahooSafe(unittest.TestCase):
 @pytest.mark.unit
 class TestCryptoBase(unittest.TestCase):
     def test_resolves_known_crypto_forms(self):
-        for raw in ("BTC-USD", "BTCUSD", "btc-usdt", "BTC-USDC", "BTCUSD+"):
+        for raw in ("BTC-USD", "BTCUSD", "btc-usdt", "BTC-USDC", "BTCUSD+", "BTC/USDT"):
             self.assertEqual(crypto_base(raw), "BTC")
         self.assertEqual(crypto_base("ETH-USD"), "ETH")
+        self.assertEqual(crypto_base("eth/usdt"), "ETH")
         self.assertEqual(crypto_base("sol-usd"), "SOL")
 
     def test_non_crypto_returns_none(self):
         # Plain equities, class shares, and real tickers that alias elsewhere
         # (GOLD -> gold future on the Yahoo path) must NOT read as crypto.
         for raw in ("AAPL", "BRK-B", "GOLD", "XYZ-USD", "EURUSD", "", None):
+            self.assertIsNone(crypto_base(raw))
+
+    def test_separator_stripping_cannot_manufacture_a_base(self):
+        # crypto_base ignores '-' and '/', so a path-like value collapses to a
+        # base that is not in the known set and must still read as non-crypto.
+        for raw in ("../USD", "..-USD", "/USDT"):
             self.assertIsNone(crypto_base(raw))
 
     def test_agrees_with_normalize_symbol(self):

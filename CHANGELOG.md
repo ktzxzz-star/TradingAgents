@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Breaking changes within the 0.x line are called out explicitly.
 
+## [Unreleased]
+
+### Added
+
+- **Exchange pair notation is accepted for tickers.** `ETH/USDT`, `BTC/USDC`,
+  `EUR/USD`, and `XAU/USD` — how every venue but Yahoo writes a pair — now
+  resolve to their canonical Yahoo symbol (`ETH-USD`, `BTC-USD`, `EURUSD=X`,
+  `GC=F`) instead of being rejected by the CLI ticker prompt. The slash is
+  collapsed only when the compact form is a recognized instrument, so an
+  unknown `AB/CD`, a share class (`BRK/B`), and any path-like value keep their
+  separator and stay rejected by the input validator and
+  `safe_ticker_component`.
+
 ## [0.3.1] — 2026-07-05
 
 Correctness and stability patch: data look-ahead, graph-router crash-safety,
