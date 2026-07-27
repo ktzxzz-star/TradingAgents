@@ -1,0 +1,11 @@
+**Action**: Sell
+
+**Reasoning**: The Research Manager's Underweight call translates into an immediate trim, not a hold, because current exposure sits above the 25-40% target sleeve and the risk window is now: an FOMC decision in ~48 hours carries ~36% priced odds of a hike (source: coingape.com/cbsnews.com) that would likely break the $1,800 structure the entire July recovery stands on. At ~$1,890 (spot cluster $1,882-1,899 per coinbase.com/coingecko.com), price is at the last dollar of the fundamentals report's $1,450-1,900 accumulation zone, directly beneath a break-even supply wall stacking from $1,935 to $2,300 (realized price ~$2,305 per cryptotimes.io/u.today), with volume fading at $3.8-5.4B/day through the whole advance (source: cryptonomist.ch/bybit.com), funding at 2026 highs with retail already long-skewed 2.38-2.88 (source: cryptonews.com/coingabbar.com), and only ~1.2:1 reward-to-risk to the first target against a $63-78 daily ATR. Selling into the $1,890-1,900 resistance shelf ahead of the binary Fed event locks in the +20% July bounce off $1,450-1,510 on the trimmed portion while the retained core preserves upside if the wall-of-worry setup (Santiment bearish extreme into rising price, 3-week ETF inflow streak of ~$337.7M per phemex.com/cointribune.com) resolves higher. The stop on this trim is a disciplined buy-back at $1,935: a daily close above that level flips the large held-at-loss cohort profitable (source: u.today) and, with volume and post-FOMC ETF inflows, invalidates the underweight, triggering Plan A re-entry toward $2,000-2,150.
+
+**Entry Price**: 1895
+
+**Stop Loss**: 1935
+
+**Position Sizing**: Trim existing ETH exposure down to 25-40% of the benchmark crypto sleeve (i.e., sell roughly 60-75% of the current position), executing into strength in the $1,890-1,900 zone before the July 28-29 FOMC. Retain the remainder as a core underweight; no fresh shorts given 40%+ of supply locked and ongoing whale/ETF accumulation. Re-add to neutral only per Plan A (daily close >$1,935 with volume expansion above the $3.8-5.4B/day range and resumed ETF inflows), or scale back in at $1,650-1,700 and $1,500-1,550 if $1,800 fails on a daily close.
+
+FINAL TRANSACTION PROPOSAL: **SELL**
