@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Breaking changes within the 0.x line are called out explicitly.
 
+## [Unreleased]
+
+### Added
+
+- **Keyless offline harness.** `scripts/offline_demo.py` runs the whole graph
+  with no API key and no network: a local OpenAI-compatible stub
+  (`scripts/offline_llm_stub.py`) stands in for the LLM via the already-keyless
+  `openai_compatible` provider, the OHLCV cache is seeded with a deterministic
+  fixture series so `load_ohlcv` serves the real indicator code without egress,
+  and an `offline` vendor covers the remaining `VENDOR_METHODS` entries. Output
+  is synthetic by construction and labelled as such — it verifies plumbing, not
+  markets. Documented under "Running without any API keys".
+
 ## [0.3.1] — 2026-07-05
 
 Correctness and stability patch: data look-ahead, graph-router crash-safety,

@@ -1,0 +1,208 @@
+"""Tests for the keyless offline harness in ``scripts/``.
+
+The harness exists so the pipeline can be run end to end with no API keys and no
+network. It leans on two things that live outside it — the ``VENDOR_METHODS``
+registry and the shipped Pydantic output schemas — so these tests pin the
+contract in both directions: the stub must satisfy the real schemas, and the
+method names the harness overrides must still exist.
+"""
+
+import json
+import unittest
+
+from scripts.offline_demo import OFFLINE_IMPLS, OFFLINE_VENDORS, build_fixture_ohlcv
+from scripts.offline_llm_stub import build_reply, synth
+from tradingagents.agents.schemas import (
+    PortfolioDecision,
+    ResearchPlan,
+    SentimentReport,
+    TraderProposal,
+)
+
+
+class TestSchemaSynthesis(unittest.TestCase):
+    """``synth`` must produce values the shipped schemas actually accept."""
+
+    def test_every_structured_schema_validates(self):
+        # A stub that emits values the real schemas reject would send every
+        # structured agent down the free-text fallback, and the harness would
+        # "pass" while testing nothing.
+        for model in (ResearchPlan, TraderProposal, PortfolioDecision, SentimentReport):
+            with self.subTest(schema=model.__name__):
+                model.model_validate(synth(model.model_json_schema()))
+
+    def test_bounded_number_respects_range(self):
+        # SentimentReport.overall_score is ge=0.0, le=10.0.
+        report = SentimentReport.model_validate(synth(SentimentReport.model_json_schema()))
+        self.assertGreaterEqual(report.overall_score, 0.0)
+        self.assertLessEqual(report.overall_score, 10.0)
+
+    def test_enum_prefers_neutral_member(self):
+        # A synthetic run must not render as a directional call.
+        self.assertEqual(
+            synth({"enum": ["Buy", "Overweight", "Hold", "Underweight", "Sell"]}),
+            "Hold",
+        )
+        self.assertEqual(synth({"enum": ["Bullish", "Neutral", "Bearish"]}), "Neutral")
+
+    def test_enum_without_neutral_falls_back_to_first(self):
+        self.assertEqual(synth({"enum": ["alpha", "beta"]}), "alpha")
+
+    def test_nullable_field_becomes_null(self):
+        # float | None -> null, so the harness never invents a price target.
+        self.assertIsNone(synth({"anyOf": [{"type": "number"}, {"type": "null"}]}))
+        proposal = TraderProposal.model_validate(synth(TraderProposal.model_json_schema()))
+        self.assertIsNone(proposal.entry_price)
+        self.assertIsNone(proposal.stop_loss)
+
+    def test_ref_is_resolved(self):
+        schema = {
+            "type": "object",
+            "properties": {"rating": {"$ref": "#/$defs/R"}},
+            "$defs": {"R": {"enum": ["Buy", "Hold"]}},
+        }
+        self.assertEqual(synth(schema), {"rating": "Hold"})
+
+
+class TestStubReplies(unittest.TestCase):
+    """The three request shapes the pipeline actually sends."""
+
+    _TOOL = {
+        "type": "function",
+        "function": {
+            "name": "get_stock_data",
+            "parameters": {
+                "type": "object",
+                "properties": {"symbol": {"type": "string"}},
+            },
+        },
+    }
+
+    def test_tools_without_prior_tool_message_emits_tool_call(self):
+        message, finish = build_reply(
+            {"messages": [{"role": "user", "content": "hi"}], "tools": [self._TOOL]}
+        )
+        self.assertEqual(finish, "tool_calls")
+        self.assertIsNone(message["content"])
+        call = message["tool_calls"][0]
+        self.assertEqual(call["function"]["name"], "get_stock_data")
+        self.assertIn("symbol", json.loads(call["function"]["arguments"]))
+
+    def test_prior_tool_message_ends_the_loop_with_text(self):
+        # Without this the market analyst's ToolNode loop would never terminate.
+        message, finish = build_reply(
+            {
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": None, "tool_calls": []},
+                    {"role": "tool", "content": "data"},
+                ],
+                "tools": [self._TOOL],
+            }
+        )
+        self.assertEqual(finish, "stop")
+        self.assertNotIn("tool_calls", message)
+        self.assertIn("SYNTHETIC", message["content"])
+
+    def test_json_schema_response_format_returns_json_content(self):
+        message, finish = build_reply(
+            {
+                "messages": [],
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {"n": {"type": "integer"}},
+                        }
+                    },
+                },
+            }
+        )
+        self.assertEqual(finish, "stop")
+        self.assertEqual(json.loads(message["content"]), {"n": 0})
+
+    def test_forced_tool_choice_is_honoured(self):
+        other = {
+            "type": "function",
+            "function": {"name": "get_news", "parameters": {"type": "object"}},
+        }
+        message, _ = build_reply(
+            {
+                "messages": [],
+                "tools": [self._TOOL, other],
+                "tool_choice": {"type": "function", "function": {"name": "get_news"}},
+            }
+        )
+        self.assertEqual(message["tool_calls"][0]["function"]["name"], "get_news")
+
+    def test_plain_request_returns_labelled_text(self):
+        message, finish = build_reply({"messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(finish, "stop")
+        self.assertIn("SYNTHETIC", message["content"])
+
+
+class TestOfflineVendorRegistration(unittest.TestCase):
+    def test_overridden_methods_still_exist_in_the_registry(self):
+        # Guards against a rename in interface.py silently reintroducing a
+        # network call into the "offline" path.
+        from tradingagents.dataflows import interface
+
+        for method in OFFLINE_IMPLS:
+            self.assertIn(method, interface.VENDOR_METHODS)
+
+    def test_configured_categories_are_real_categories(self):
+        from tradingagents.dataflows.interface import TOOLS_CATEGORIES
+
+        self.assertEqual(set(OFFLINE_VENDORS), set(TOOLS_CATEGORIES))
+
+    def test_indicators_stay_on_the_cache_backed_vendor(self):
+        # get_indicators is deliberately NOT overridden: its yfinance impl reads
+        # through load_ohlcv, so the seeded cache serves it without egress.
+        self.assertEqual(OFFLINE_VENDORS["technical_indicators"], "yfinance")
+        self.assertNotIn("get_indicators", OFFLINE_IMPLS)
+
+    def test_offline_impls_tolerate_any_signature(self):
+        # route_to_vendor forwards each tool's own arguments positionally.
+        for method, impl in OFFLINE_IMPLS.items():
+            with self.subTest(method=method):
+                out = impl("BTC-USD", "2026-01-01", "2026-01-31")
+                self.assertIsInstance(out, str)
+                self.assertIn("SYNTHETIC", out)
+
+
+class TestFixtureData(unittest.TestCase):
+    def test_fixture_is_deterministic(self):
+        first = build_fixture_ohlcv("BTC-USD", days=40)
+        second = build_fixture_ohlcv("BTC-USD", days=40)
+        self.assertTrue(first.equals(second))
+
+    def test_fixture_differs_per_symbol(self):
+        btc = build_fixture_ohlcv("BTC-USD", days=40)
+        eth = build_fixture_ohlcv("ETH-USD", days=40)
+        self.assertNotEqual(btc["Close"].iloc[0], eth["Close"].iloc[0])
+
+    def test_fixture_has_the_columns_load_ohlcv_expects(self):
+        frame = build_fixture_ohlcv("BTC-USD", days=40)
+        for column in ("Date", "Open", "High", "Low", "Close", "Volume"):
+            self.assertIn(column, frame.columns)
+
+    def test_fixture_rows_are_internally_consistent(self):
+        frame = build_fixture_ohlcv("BTC-USD", days=120)
+        self.assertTrue((frame["High"] >= frame["Low"]).all())
+        self.assertTrue((frame["High"] >= frame["Close"]).all())
+        self.assertTrue((frame["Low"] <= frame["Close"]).all())
+
+    def test_fixture_stops_before_today(self):
+        # load_ohlcv's same-day TTL would force a refetch (i.e. network) if the
+        # harness asked for a date the fixture treats as current.
+        import pandas as pd
+
+        frame = build_fixture_ohlcv("BTC-USD", days=40)
+        self.assertLess(
+            pd.to_datetime(frame["Date"].max()).date(), pd.Timestamp.today().date()
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

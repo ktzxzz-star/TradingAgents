@@ -160,6 +160,35 @@ Alternatively, copy `.env.example` to `.env` and fill in your keys:
 cp .env.example .env
 ```
 
+### Running without any API keys
+
+A full run needs no paid key at all. The default data vendors are already keyless — prices, indicators, news and fundamentals come from Yahoo Finance, social sentiment from StockTwits and Reddit, and prediction markets from Polymarket. Only `macro_data` (FRED) and the optional Alpha Vantage vendor take a key, and macro is an [optional category](tradingagents/dataflows/interface.py) that degrades to a placeholder rather than failing the run. The decision log is plain markdown, so there is no embeddings call either.
+
+That leaves the LLM, which you can serve locally:
+
+```bash
+ollama pull qwen3:8b
+export TRADINGAGENTS_LLM_PROVIDER=ollama
+export TRADINGAGENTS_DEEP_THINK_LLM=qwen3:8b
+export TRADINGAGENTS_QUICK_THINK_LLM=qwen3:8b
+tradingagents                       # then enter BTC-USD (or BTCUSDT — it normalizes)
+```
+
+Both `ollama` and `openai_compatible` are marked `key_optional`, so no key is requested or sent. Note that smaller local models are weaker at tool calling and structured output; the structured agents fall back to free-text generation when a model cannot comply, which still completes but produces looser reports.
+
+#### Offline harness (no keys, no network)
+
+To exercise the pipeline where neither a model nor market data is reachable — an air-gapped box, CI, or an egress-restricted container — run:
+
+```bash
+python scripts/offline_demo.py                          # BTC-USD
+python scripts/offline_demo.py --ticker AAPL --date 2026-06-30
+```
+
+This stands up a local OpenAI-compatible stub (`scripts/offline_llm_stub.py`), seeds the OHLCV cache with a deterministic fixture series, registers an `offline` data vendor, and runs `propagate` to completion.
+
+**The output is synthetic and is not analysis.** The text is a fixed placeholder and the structured fields are derived from each schema, so a green run tells you the wiring is intact and nothing about any asset. It is a plumbing check — useful for verifying an install, a schema change, or a new agent node.
+
 ### CLI Usage
 
 Launch the interactive CLI:
