@@ -185,9 +185,13 @@ python scripts/offline_demo.py                          # BTC-USD
 python scripts/offline_demo.py --ticker AAPL --date 2026-06-30
 ```
 
-This stands up a local OpenAI-compatible stub (`scripts/offline_llm_stub.py`), seeds the OHLCV cache with a deterministic fixture series, registers an `offline` data vendor, and runs `propagate` to completion.
+This stands up a local OpenAI-compatible stub (`scripts/offline_llm_stub.py`), seeds the OHLCV cache with a deterministic fixture series, registers an `offline` data vendor, and runs `propagate` to completion. Every tool each analyst binds is called once, so the real indicator and market-verification code runs — over fixture rows, straight from the seeded cache.
+
+Everything the run writes (cache, reports, decision log) goes under `~/.tradingagents/offline-harness/`, kept separate from the real one because `TradingAgentsGraph` feeds past decisions back into the Portfolio Manager's prompt. Override with `--home`. If the OHLCV cache is ever missed, the run fails immediately with an explanation rather than silently reaching for the network; `--allow-network` lifts that guard for debugging.
 
 **The output is synthetic and is not analysis.** The text is a fixed placeholder and the structured fields are derived from each schema, so a green run tells you the wiring is intact and nothing about any asset. It is a plumbing check — useful for verifying an install, a schema change, or a new agent node.
+
+If `HTTP_PROXY`/`HTTPS_PROXY` are set, make sure loopback is exempt (`export NO_PROXY=127.0.0.1,localhost,::1`) or the call to the local stub is sent to the proxy.
 
 ### CLI Usage
 

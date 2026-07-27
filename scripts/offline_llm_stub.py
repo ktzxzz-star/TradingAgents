@@ -22,15 +22,19 @@ run against this stub as analysis.
 
 Behaviour, which mirrors what the pipeline asks for on the wire:
 
-* ``tools`` present and no prior ``role: "tool"`` message -> reply with a
-  ``tool_calls`` message. This covers both cases, because they are the same
-  request shape: an analyst's first turn (``bind_tools``) and a structured
-  output call (``with_structured_output`` binds the schema as a single tool and
-  ``LocalCompatibleChatOpenAI`` deliberately sends no ``tool_choice``).
-* ``tools`` present and a ``role: "tool"`` message already in history -> reply
-  with plain text, which is what ends the ToolNode loop.
+* A single bound tool -> always a ``tool_calls`` reply. This is the structured
+  output shape: ``with_structured_output`` binds the schema as one tool, and
+  ``LocalCompatibleChatOpenAI`` deliberately sends no ``tool_choice``.
+* Several bound tools (an analyst's ``bind_tools``) -> one tool call per round,
+  walking the bound list in order, then plain text once every tool has been
+  called. Answering only the first tool would leave most of the data layer
+  unexercised, which is the whole point of the harness.
 * ``response_format`` of type ``json_schema`` -> reply with JSON content.
 * otherwise -> plain text.
+
+Call :func:`configure` before serving so synthesized tool arguments carry a real
+ticker and date. Tools like ``get_indicators`` parse their arguments, so without
+it they receive placeholder prose and fail instead of reading the seeded cache.
 """
 
 from __future__ import annotations
@@ -58,6 +62,39 @@ PLACEHOLDER_TEXT = (
 # as a directional recommendation. Matched case-insensitively against the
 # enum's values (PortfolioRating.HOLD == "Hold", SentimentBand.NEUTRAL, ...).
 _NEUTRAL_PREFERENCE = ("hold", "neutral", "mixed", "medium")
+
+# Argument values for tool parameters the real tools actually parse. A date
+# field filled with placeholder prose makes ``get_indicators`` raise instead of
+# reading the seeded OHLCV cache, so the harness would report success while
+# testing none of the data layer. Populated by ``configure``.
+ARG_HINTS: dict[str, object] = {}
+
+# Per-tool overrides, for parameters whose name collides across tools with
+# different vocabularies — ``indicator`` means an OHLCV statistic to
+# ``get_indicators`` but a FRED series to ``get_macro_indicators``.
+TOOL_ARG_HINTS: dict[str, dict[str, object]] = {
+    "get_macro_indicators": {"indicator": "cpi"},
+    "get_prediction_markets": {"topic": "Fed rate cut"},
+}
+
+
+def configure(ticker: str, curr_date: str, look_back_days: int = 30) -> None:
+    """Set the argument values synthesized tool calls should carry."""
+    from datetime import date, timedelta
+
+    start = (date.fromisoformat(curr_date) - timedelta(days=look_back_days)).isoformat()
+    ARG_HINTS.update(
+        {
+            "symbol": ticker,
+            "ticker": ticker,
+            "curr_date": curr_date,
+            "end_date": curr_date,
+            "start_date": start,
+            "indicator": "rsi",
+            "look_back_days": look_back_days,
+            "limit": 5,
+        }
+    )
 
 
 def _resolve(schema: dict, defs: dict) -> dict:
@@ -104,12 +141,44 @@ def _number_in_range(schema: dict, integral: bool):
     return int(value) if integral else round(float(value), 2)
 
 
-def synth(schema: dict, defs: dict | None = None, depth: int = 0):
+def _hint_for(name: str | None, tool: str | None, schema: dict):
+    """A configured value for parameter ``name``, or ``_NO_HINT``.
+
+    Skipped when the schema constrains the field to an enum the hint is not a
+    member of, so a hint can never produce an invalid value.
+    """
+    if not name:
+        return _NO_HINT
+    scoped = TOOL_ARG_HINTS.get(tool or "", {})
+    if name in scoped:
+        value = scoped[name]
+    elif name in ARG_HINTS:
+        value = ARG_HINTS[name]
+    else:
+        return _NO_HINT
+    enum = schema.get("enum")
+    if isinstance(enum, list) and value not in enum:
+        return _NO_HINT
+    return value
+
+
+_NO_HINT = object()
+
+
+def synth(
+    schema: dict,
+    defs: dict | None = None,
+    depth: int = 0,
+    *,
+    name: str | None = None,
+    tool: str | None = None,
+):
     """Build a minimal value satisfying ``schema``.
 
     Deliberately conservative: nullable fields become ``null`` rather than an
     invented number, so a synthetic run never renders a plausible-looking price
-    target or stop-loss.
+    target or stop-loss. ``name``/``tool`` let configured argument hints win for
+    the parameters real tools parse.
     """
     if not isinstance(schema, dict):
         return None
@@ -118,6 +187,10 @@ def synth(schema: dict, defs: dict | None = None, depth: int = 0):
     schema = _resolve(schema, defs)
     if depth > 8:
         return None
+
+    hint = _hint_for(name, tool, schema)
+    if hint is not _NO_HINT:
+        return hint
 
     if "enum" in schema and isinstance(schema["enum"], list):
         return _pick_enum(schema["enum"])
@@ -131,9 +204,9 @@ def synth(schema: dict, defs: dict | None = None, depth: int = 0):
             for option in options:
                 if _resolve(option, defs).get("type") == "null":
                     return None
-            return synth(options[0], defs, depth + 1)
+            return synth(options[0], defs, depth + 1, name=name, tool=tool)
     if isinstance(schema.get("allOf"), list) and schema["allOf"]:
-        return synth(schema["allOf"][0], defs, depth + 1)
+        return synth(schema["allOf"][0], defs, depth + 1, name=name, tool=tool)
 
     stype = schema.get("type")
     if isinstance(stype, list):
@@ -142,13 +215,13 @@ def synth(schema: dict, defs: dict | None = None, depth: int = 0):
     if stype == "object" or "properties" in schema:
         props = schema.get("properties") or {}
         return {
-            name: synth(sub, defs, depth + 1)
-            for name, sub in props.items()
+            key: synth(sub, defs, depth + 1, name=key, tool=tool)
+            for key, sub in props.items()
         }
     if stype == "array":
         item = schema.get("items") or {}
         count = max(1, int(schema.get("minItems") or 1))
-        return [synth(item, defs, depth + 1) for _ in range(count)]
+        return [synth(item, defs, depth + 1, tool=tool) for _ in range(count)]
     if stype == "boolean":
         return False
     if stype == "integer":
@@ -160,14 +233,27 @@ def synth(schema: dict, defs: dict | None = None, depth: int = 0):
     return PLACEHOLDER_TEXT
 
 
-def _choose_tool(tools: list, tool_choice) -> dict | None:
-    """The tool to answer with: an explicitly forced one, else the first."""
+def _choose_tool(tools: list, tool_choice, rounds_done: int) -> dict | None:
+    """The tool to answer with, or ``None`` to end the loop with text.
+
+    A forced ``tool_choice`` always wins. A single bound tool is a structured
+    output call, which is one-shot and must always be answered. Otherwise walk
+    the bound tools in order, one per round: ``rounds_done`` counts the tool
+    messages already in history, and each round appends exactly one, so the
+    index strictly increases and the analyst falls through to text once every
+    tool has run.
+    """
+    if not tools:
+        return None
     if isinstance(tool_choice, dict):
         wanted = (tool_choice.get("function") or {}).get("name")
         for tool in tools:
             if (tool.get("function") or {}).get("name") == wanted:
                 return tool
-    return tools[0] if tools else None
+        return None
+    if len(tools) == 1:
+        return tools[0]
+    return tools[rounds_done] if rounds_done < len(tools) else None
 
 
 def build_reply(body: dict) -> dict:
@@ -176,8 +262,8 @@ def build_reply(body: dict) -> dict:
     tools = body.get("tools") or []
     response_format = body.get("response_format") or {}
 
-    already_ran_tools = any(
-        isinstance(m, dict) and m.get("role") == "tool" for m in messages
+    rounds_done = sum(
+        1 for m in messages if isinstance(m, dict) and m.get("role") == "tool"
     )
 
     if response_format.get("type") == "json_schema":
@@ -187,10 +273,11 @@ def build_reply(body: dict) -> dict:
             "content": json.dumps(synth(schema), indent=2),
         }, "stop"
 
-    if tools and not already_ran_tools:
-        tool = _choose_tool(tools, body.get("tool_choice"))
-        fn = (tool or {}).get("function") or {}
-        args = synth(fn.get("parameters") or {})
+    tool = _choose_tool(tools, body.get("tool_choice"), rounds_done)
+    if tool is not None:
+        fn = tool.get("function") or {}
+        name = fn.get("name") or "unknown"
+        args = synth(fn.get("parameters") or {}, tool=name)
         return {
             "role": "assistant",
             "content": None,
@@ -198,10 +285,7 @@ def build_reply(body: dict) -> dict:
                 {
                     "id": f"call_{uuid.uuid4().hex[:16]}",
                     "type": "function",
-                    "function": {
-                        "name": fn.get("name") or "unknown",
-                        "arguments": json.dumps(args),
-                    },
+                    "function": {"name": name, "arguments": json.dumps(args)},
                 }
             ],
         }, "tool_calls"

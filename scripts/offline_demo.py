@@ -28,7 +28,8 @@ library code is modified:
    ``config["data_cache_dir"]`` and only refetches when the requested date is
    today (``_needs_same_day_refresh``). Seeding that file and asking for a past
    date is a pure cache hit — so the real indicator and verification code runs,
-   just over fixture rows.
+   just over fixture rows. ``get_verified_market_snapshot`` is not in
+   ``VENDOR_METHODS`` at all, so the cache is the only way to reach it offline.
 
 3. Everything else (raw OHLCV report, news, fundamentals, macro, prediction
    markets): registered as an ``offline`` vendor in ``VENDOR_METHODS`` and
@@ -51,7 +52,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.offline_llm_stub import MARKER, serve  # noqa: E402
+from scripts.offline_llm_stub import MARKER, configure as configure_stub, serve  # noqa: E402
 
 BANNER = "=" * 78
 
@@ -208,6 +209,37 @@ class _FixtureYF:
     Ticker = _FixtureTicker
 
 
+class _NoNetworkYF:
+    """Turns a silent cache miss into an immediate, explanatory failure.
+
+    Without this, any drift in ``load_ohlcv``'s filename formula — or a run that
+    crosses local midnight between seeding and reading — falls through to
+    ``yf.download`` and the harness hangs on a proxy timeout before reporting a
+    confusing ``NoMarketDataError``.
+    """
+
+    def __getattr__(self, name: str):
+        raise AssertionError(
+            f"offline harness: yfinance.{name} was reached, so the OHLCV cache "
+            "was missed or a fetcher is unpatched. Re-run with --allow-network "
+            "to see the underlying vendor error."
+        )
+
+
+def assert_no_network() -> None:
+    """Fail fast if anything tries to price an instrument for real.
+
+    Only the yfinance seam is guarded. A ``socket.connect`` hook would catch the
+    ``requests``-based fetchers but *not* yfinance, which reaches libcurl via
+    ``curl_cffi`` below the Python socket layer — so this sentinel is the
+    load-bearing check.
+    """
+    from tradingagents.dataflows import stockstats_utils, y_finance
+
+    stockstats_utils.yf = _NoNetworkYF()
+    y_finance.yf = _NoNetworkYF()
+
+
 def patch_direct_fetchers(ticker: str) -> None:
     """Replace the data access that bypasses the vendor registry.
 
@@ -256,9 +288,27 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--home",
+        default=None,
+        help=(
+            "directory for this harness's cache, reports and decision log "
+            "(default: <configured cache parent>/offline-harness). Kept separate "
+            "from the real one so synthetic decisions never become the past "
+            "context of a later real run."
+        ),
+    )
+    parser.add_argument(
         "--results-dir",
         default=None,
-        help="where to write the report tree (default: the configured results_dir)",
+        help="override just the report tree location",
+    )
+    parser.add_argument(
+        "--allow-network",
+        action="store_true",
+        help=(
+            "drop the guard that fails the run when yfinance is reached. Only "
+            "useful for debugging a cache miss."
+        ),
     )
     args = parser.parse_args()
 
@@ -287,6 +337,7 @@ def main() -> int:
     print(f"Asset type:          {asset_type}")
     print(f"Trade date:          {trade_date}")
 
+    configure_stub(ticker=ticker, curr_date=trade_date)
     server, base_url = serve(port=0)
     print(f"Stub LLM:            {base_url}")
 
@@ -300,15 +351,27 @@ def main() -> int:
     # extra rounds add wall-clock without exercising anything new.
     config["max_debate_rounds"] = 1
     config["max_risk_discuss_rounds"] = 1
-    config["online_tools"] = True
-    if args.results_dir:
-        config["results_dir"] = args.results_dir
+
+    # Everything this run writes goes under its own root. The decision log
+    # especially: TradingAgentsGraph feeds past entries back into the Portfolio
+    # Manager's prompt, so a synthetic "Hold" left in the real log would later
+    # be quoted to a real run as genuine history.
+    home = Path(args.home) if args.home else Path(config["data_cache_dir"]).parent / "offline-harness"
+    config["data_cache_dir"] = str(home / "cache")
+    config["results_dir"] = args.results_dir or str(home / "logs")
+    config["memory_log_path"] = str(home / "memory" / "trading_memory.md")
+    print(f"Harness home:        {home}")
+    print(f"Decision log:        {config['memory_log_path']}")
+    print(f"Reports:             {config['results_dir']}")
 
     register_offline_vendor()
     patch_direct_fetchers(ticker)
 
     cache_path = seed_ohlcv_cache(ticker, config["data_cache_dir"], build_fixture_ohlcv(ticker))
     print(f"Seeded OHLCV cache:  {cache_path}")
+
+    if not args.allow_network:
+        assert_no_network()
 
     # Crypto has no filings, so the framework drops the fundamentals analyst
     # (cli.utils.filter_analysts_for_asset_type); mirror that here.

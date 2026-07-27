@@ -15,9 +15,15 @@ Breaking changes within the 0.x line are called out explicitly.
   (`scripts/offline_llm_stub.py`) stands in for the LLM via the already-keyless
   `openai_compatible` provider, the OHLCV cache is seeded with a deterministic
   fixture series so `load_ohlcv` serves the real indicator code without egress,
-  and an `offline` vendor covers the remaining `VENDOR_METHODS` entries. Output
-  is synthetic by construction and labelled as such — it verifies plumbing, not
-  markets. Documented under "Running without any API keys".
+  and an `offline` vendor covers the remaining `VENDOR_METHODS` entries. The
+  stub calls each analyst's bound tools one per round, so `get_indicators` and
+  `get_verified_market_snapshot` execute against the seeded cache rather than
+  being skipped. The run writes to its own `offline-harness/` root, keeping
+  synthetic decisions out of the real log that later runs read back as context,
+  and a yfinance sentinel turns a cache miss into an immediate error instead of
+  a silent network fetch. Output is synthetic by construction and labelled as
+  such — it verifies plumbing, not markets. Documented under "Running without
+  any API keys".
 
 ## [0.3.1] — 2026-07-05
 
