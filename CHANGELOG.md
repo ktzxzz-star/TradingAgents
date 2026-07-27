@@ -10,6 +10,20 @@ Breaking changes within the 0.x line are called out explicitly.
 
 ### Added
 
+- **HTML reports.** Every run now writes `complete_report.html` beside the
+  markdown tree: one self-contained page (no external CSS, JS or fonts) leading
+  with the decision and spot setup, then a price chart with the levels drawn on
+  it, then each agent's verbatim output. Light and dark are separately chosen
+  palettes rather than an inverted flip.
+- **Spot buy setup.** `tradingagents/spot_setup.py` derives entry, stop, R-multiple
+  targets and risk-based size from verified OHLCV — the lookback low and ATR —
+  instead of from agent prose, so every level traces to a real price row.
+  Written as `spot_setup.md` and rendered into the HTML report. Produced only
+  for a Buy/Overweight decision; otherwise the section states why there is none.
+  Levels round to a precision scaled to the instrument's price, and dependent
+  figures derive from the rounded levels, so a report's arithmetic checks out by
+  hand.
+
 - **Keyless offline harness.** `scripts/offline_demo.py` runs the whole graph
   with no API key and no network: a local OpenAI-compatible stub
   (`scripts/offline_llm_stub.py`) stands in for the LLM via the already-keyless

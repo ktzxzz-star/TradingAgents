@@ -63,6 +63,29 @@ PLACEHOLDER_TEXT = (
 # enum's values (PortfolioRating.HOLD == "Hold", SentimentBand.NEUTRAL, ...).
 _NEUTRAL_PREFERENCE = ("hold", "neutral", "mixed", "medium")
 
+# Buy-side ordering, selectable only so the buy branches of the reporting layer
+# (the spot-setup section in particular) can be exercised. Never the default: a
+# synthetic run must not render as a directional call unless someone explicitly
+# asked for that shape.
+_BUY_PREFERENCE = ("buy", "bullish", "overweight", "high")
+
+_ENUM_PREFERENCE = _NEUTRAL_PREFERENCE
+
+
+def set_enum_bias(bias: str) -> None:
+    """Choose which enum members synthesized values prefer.
+
+    ``"neutral"`` (default) or ``"buy"``. Anything else is rejected rather than
+    silently ignored — a typo here would quietly change what every report says.
+    """
+    global _ENUM_PREFERENCE
+    if bias == "neutral":
+        _ENUM_PREFERENCE = _NEUTRAL_PREFERENCE
+    elif bias == "buy":
+        _ENUM_PREFERENCE = _BUY_PREFERENCE
+    else:
+        raise ValueError(f"unknown enum bias {bias!r}; expected 'neutral' or 'buy'")
+
 # Argument values for tool parameters the real tools actually parse. A date
 # field filled with placeholder prose makes ``get_indicators`` raise instead of
 # reading the seeded OHLCV cache, so the harness would report success while
@@ -109,12 +132,12 @@ def _resolve(schema: dict, defs: dict) -> dict:
 
 
 def _pick_enum(values: list):
-    """Prefer a neutral enum member so synthetic output reads as non-directional."""
-    for wanted in _NEUTRAL_PREFERENCE:
+    """Pick an enum member matching the configured bias (neutral by default)."""
+    for wanted in _ENUM_PREFERENCE:
         for v in values:
             if isinstance(v, str) and v.strip().lower() == wanted:
                 return v
-    for wanted in _NEUTRAL_PREFERENCE:
+    for wanted in _ENUM_PREFERENCE:
         for v in values:
             if isinstance(v, str) and wanted in v.strip().lower():
                 return v

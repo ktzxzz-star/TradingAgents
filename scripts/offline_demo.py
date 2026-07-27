@@ -52,7 +52,12 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.offline_llm_stub import MARKER, configure as configure_stub, serve  # noqa: E402
+from scripts.offline_llm_stub import (  # noqa: E402
+    MARKER,
+    configure as configure_stub,  # noqa: E402
+    serve,
+    set_enum_bias,
+)
 
 BANNER = "=" * 78
 
@@ -303,6 +308,21 @@ def main() -> int:
         help="override just the report tree location",
     )
     parser.add_argument(
+        "--html",
+        default=None,
+        help="where to write the HTML report (default: under the results dir)",
+    )
+    parser.add_argument(
+        "--stub-bias",
+        choices=("neutral", "buy"),
+        default="neutral",
+        help=(
+            "which enum members the stub picks. 'neutral' (default) keeps a "
+            "synthetic run from reading as a directional call; 'buy' produces a "
+            "buy-side decision so the spot-setup section renders."
+        ),
+    )
+    parser.add_argument(
         "--allow-network",
         action="store_true",
         help=(
@@ -315,6 +335,7 @@ def main() -> int:
     from cli.utils import detect_asset_type, normalize_ticker_symbol
     from tradingagents.default_config import DEFAULT_CONFIG
     from tradingagents.graph.trading_graph import TradingAgentsGraph
+    from tradingagents.reporting_html import build_report_context, write_html_report
 
     ticker = normalize_ticker_symbol(args.ticker)
     asset_type = args.asset_type or detect_asset_type(ticker).value
@@ -338,6 +359,8 @@ def main() -> int:
     print(f"Trade date:          {trade_date}")
 
     configure_stub(ticker=ticker, curr_date=trade_date)
+    set_enum_bias(args.stub_bias)
+    print(f"Stub bias:           {args.stub_bias}")
     server, base_url = serve(port=0)
     print(f"Stub LLM:            {base_url}")
 
@@ -389,6 +412,24 @@ def main() -> int:
     finally:
         server.shutdown()
 
+    html_path = Path(args.html) if args.html else Path(config["results_dir"]) / (
+        f"{ticker}_{trade_date}_offline.html"
+    )
+    context = build_report_context(
+        final_state,
+        ticker,
+        trade_date,
+        synthetic=True,
+        synthetic_note=(
+            " The language model is a local stub returning fixed placeholder text, "
+            "and the price history is a deterministic fixture series with no "
+            "relationship to any market. Levels below are real arithmetic on those "
+            "fixture prices. Nothing here describes the actual asset."
+        ),
+    )
+    write_html_report(final_state, context, html_path)
+    report_tree = graph.save_reports(final_state, ticker)
+
     sections = [
         ("Market report", "market_report"),
         ("Sentiment report", "sentiment_report"),
@@ -411,6 +452,8 @@ def main() -> int:
     print(f"\n{BANNER}")
     print(f"{MARKER}")
     print(f"Processed signal: {decision}")
+    print(f"HTML report:      {html_path}")
+    print(f"Report tree:      {report_tree.parent}")
     print(f"Sections produced: {produced}/{len(sections)}")
     print("Reminder: synthetic LLM + synthetic prices. Plumbing check only.")
     print(BANNER)

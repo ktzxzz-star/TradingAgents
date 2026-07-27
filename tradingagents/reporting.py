@@ -6,8 +6,11 @@ CLI and ``TradingAgentsGraph.save_reports`` both call this, so a headless / API
 run produces the same on-disk report tree a CLI run does.
 """
 
+import logging
 from datetime import datetime
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 def write_report_tree(final_state: dict, ticker: str, save_path) -> Path:
@@ -95,7 +98,48 @@ def write_report_tree(final_state: dict, ticker: str, save_path) -> Path:
             (portfolio_dir / "decision.md").write_text(risk["judge_decision"], encoding="utf-8")
             sections.append(f"## V. Portfolio Manager Decision\n\n### Portfolio Manager\n{risk['judge_decision']}")
 
+    # 6. Spot buy setup — derived from verified prices, not from agent prose, so
+    # it is written whenever the run's date is known.
+    trade_date = final_state.get("trade_date")
+    if trade_date:
+        setup_md = _spot_setup_markdown(final_state, ticker, str(trade_date))
+        if setup_md:
+            (save_path / "spot_setup.md").write_text(setup_md, encoding="utf-8")
+            sections.append(f"## VI. Spot Buy Setup\n\n{setup_md}")
+
     # Write consolidated report
     header = f"# Trading Analysis Report: {ticker}\n\nGenerated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
     (save_path / "complete_report.md").write_text(header + "\n\n".join(sections), encoding="utf-8")
+
+    if trade_date:
+        _write_html(final_state, ticker, str(trade_date), save_path)
+
     return save_path / "complete_report.md"
+
+
+def _spot_setup_markdown(final_state: dict, ticker: str, trade_date: str) -> str:
+    """Rendered setup, or "" when it cannot be derived.
+
+    Best-effort: the markdown tree is the run's primary artifact and must not
+    fail to write because price history was unavailable.
+    """
+    try:
+        from tradingagents.agents.utils.rating import parse_rating
+        from tradingagents.spot_setup import build_spot_setup, render_spot_setup_markdown
+
+        decision = parse_rating(final_state.get("final_trade_decision") or "")
+        return render_spot_setup_markdown(build_spot_setup(ticker, trade_date, decision))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not build the spot setup for %s: %s", ticker, exc)
+        return ""
+
+
+def _write_html(final_state: dict, ticker: str, trade_date: str, save_path: Path) -> None:
+    """Write the standalone HTML twin of the report tree, best-effort."""
+    try:
+        from tradingagents.reporting_html import build_report_context, write_html_report
+
+        context = build_report_context(final_state, ticker, trade_date)
+        write_html_report(final_state, context, save_path / "complete_report.html")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not write the HTML report for %s: %s", ticker, exc)

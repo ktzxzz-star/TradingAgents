@@ -17,6 +17,8 @@ dependencies = [
     "langchain-openai>=0.3.23",
     "langgraph>=0.4.8",
     "langgraph-checkpoint-sqlite>=2.0.0",
+    # Renders report markdown (tables included) into the standalone HTML report.
+    "markdown-it-py>=3.0",
     "pandas>=2.3.0",
     "parsel>=1.10.0",
     "python-dotenv>=1.0.0",

@@ -160,6 +160,27 @@ Alternatively, copy `.env.example` to `.env` and fill in your keys:
 cp .env.example .env
 ```
 
+### Reports
+
+Every run writes a report tree under `results_dir`: per-agent markdown, a consolidated `complete_report.md`, a `spot_setup.md`, and `complete_report.html` — one self-contained page with no external CSS, JS or fonts, so it opens straight from disk and survives being emailed.
+
+The HTML report leads with the decision, then the spot-buy setup, then a price chart with the levels drawn on it, then every agent's verbatim output.
+
+#### Spot buy setup
+
+`tradingagents/spot_setup.py` derives an executable long plan from verified OHLCV rather than from agent prose, so every number traces to a real price row:
+
+| | |
+|---|---|
+| **Entry** | latest verified close (spot, at market) |
+| **Stop** | lookback-window low, less a half-ATR buffer |
+| **Targets** | 1R / 2R / 3R, plus the lookback high as first resistance |
+| **Size** | `capital x risk_pct / (entry - stop)` — risk-based, not conviction-based |
+
+A setup is only produced for a **Buy** or **Overweight** decision; on Hold, Underweight or Sell the section states why there is none, so a buy plan can never appear under a non-buy decision. Tune it with `build_spot_setup(..., capital=..., risk_pct=..., lookback_sessions=...)`.
+
+These are arithmetic on past prices, not advice, and they carry no predictive claim. The "loss if stopped" figure assumes the stop fills at its level — spot markets gap.
+
 ### Running without any API keys
 
 A full run needs no paid key at all. The default data vendors are already keyless — prices, indicators, news and fundamentals come from Yahoo Finance, social sentiment from StockTwits and Reddit, and prediction markets from Polymarket. Only `macro_data` (FRED) and the optional Alpha Vantage vendor take a key, and macro is an [optional category](tradingagents/dataflows/interface.py) that degrades to a placeholder rather than failing the run. The decision log is plain markdown, so there is no embeddings call either.
@@ -183,7 +204,10 @@ To exercise the pipeline where neither a model nor market data is reachable — 
 ```bash
 python scripts/offline_demo.py                          # BTC-USD
 python scripts/offline_demo.py --ticker AAPL --date 2026-06-30
+python scripts/offline_demo.py --stub-bias buy --html /tmp/report.html
 ```
+
+The stub picks neutral enum members by default, so a synthetic run never reads as a directional call — which also means the spot-setup section reports "no setup". Pass `--stub-bias buy` to get a buy-side decision and exercise that section.
 
 This stands up a local OpenAI-compatible stub (`scripts/offline_llm_stub.py`), seeds the OHLCV cache with a deterministic fixture series, registers an `offline` data vendor, and runs `propagate` to completion. Every tool each analyst binds is called once, so the real indicator and market-verification code runs — over fixture rows, straight from the seeded cache.
 
